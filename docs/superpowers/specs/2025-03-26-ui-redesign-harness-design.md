@@ -16,7 +16,7 @@ The system uses a **Planner -> Contract Builder -> Generator -> Evaluator -> Orc
 - **Evaluator** first verifies business gates, then judges design quality and originality.
 - **Orchestrator** manages sprint lifecycle, checkpoints, context reset, and controlled degradation.
 
-The default operating mode is **contract-preserving redesign**. When runtime verification becomes unstable, the system may degrade to **mock-assisted** validation and, only when necessary, to **static fallback**. Degradation is a controlled engineering strategy, not an escape hatch from business requirements.
+The default operating mode is **mock-assisted contract-preserving redesign**. When a real backend is available, the system may additionally run **real-runtime verification** against the same business contract. When runtime verification remains unstable, the system may fall back to **static fallback**. Degradation is a controlled engineering strategy, not an escape hatch from business requirements.
 
 ---
 
@@ -73,6 +73,7 @@ And it should assume that the following are replaceable unless explicitly exempt
 - Use **Claude Code SDK** as the only LLM runtime in v1
 - Redesign UI while preserving explicit business contracts
 - Support **HTTP mock** and **WebSocket event-script mock** for evaluation
+- Support optional **real backend verification** without changing the contract model
 - Support **controlled static fallback** when real verification is not feasible
 - Enforce a redesign outcome that is materially different from the legacy visual baseline
 - Manage long-running work through sprints, checkpoints, and context reset
@@ -103,8 +104,8 @@ Version 1 is intentionally narrow.
 
 ### 4.2 Supported Output Modes
 
-- **Contract-preserving redesign**
-- **Mock-assisted redesign validation**
+- **Mock-assisted contract-preserving redesign**
+- **Optional real-runtime verification**
 - **Static fallback validation**
 
 ### 4.3 Explicit V1 Exclusions
@@ -323,9 +324,10 @@ designMandates:
     - "default library appearance without redesign"
 
 runtime:
-  primaryMode: contract-preserving
+  primaryMode: mock-assisted-contract-preserving
+  optionalVerification:
+    - real-runtime
   fallbackOrder:
-    - mock-assisted
     - static-fallback
 
 acceptanceGates:
@@ -353,28 +355,29 @@ acceptanceGates:
 
 The system supports exactly three runtime modes in v1.
 
-#### L0: `contract-preserving`
+#### Primary: `mock-assisted contract-preserving`
 
 Default mode.
 
 - Real Vue application code is redesigned in place
-- Real project runtime is preferred
-- Business contracts are verified against the actual application whenever possible
+- HTTP responses are provided through route-level mocks by default
+- WebSocket behavior is provided through event-script mocks by default
+- Business contracts are verified through a controlled runtime that preserves semantic behavior without requiring a real backend
 
-#### L1: `mock-assisted`
+#### Optional Enhancement: `real-runtime verification`
 
-Fallback mode when the real environment is not stable enough for trustworthy evaluation.
+Used when a real backend or integration environment exists and is trustworthy enough to validate against.
 
 - Vue application code remains real
-- HTTP responses may be served from route-level mocks
-- WebSocket behavior may be served from event-script mocks
-- Business contract is still expected to hold
+- The same business contract and Playwright MCP scenarios are re-run against real services
+- This mode raises evidence quality but does not replace the mock-assisted contract model
+- Failure in this mode should not invalidate mock-verified redesign work unless it reveals a genuine contract mismatch
 
-#### L2: `static-fallback`
+#### Fallback: `static-fallback`
 
 Last-resort validation mode.
 
-- Used only when L0 and L1 cannot sustain reliable evaluation
+- Used only when the primary mode cannot sustain reliable evaluation
 - Preserves route semantics, core information architecture, and key interaction structure
 - Allows static or semi-static data in place of unstable runtime dependencies
 
@@ -383,6 +386,7 @@ Last-resort validation mode.
 - Degradation changes **runtime and verification strategy**, not business meaning
 - Degradation should occur at **page**, **module**, or **sprint** scope
 - Whole-project degradation is not the default path and should be treated as exceptional
+- Real-runtime verification is an **upgrade path**, not the default requirement
 
 ### 10.3 Degradation Triggers
 
@@ -420,7 +424,7 @@ scope:
   module: realtime-panel
 
 transition:
-  from: mock-assisted
+  from: mock-assisted-contract-preserving
   to: static-fallback
 
 reason:
@@ -437,14 +441,14 @@ contractCoverage:
 
 recovery:
   shouldAttemptRecovery: true
-  targetMode: mock-assisted
+  targetMode: mock-assisted-contract-preserving
 ```
 
 ### 10.7 Recovery Rules
 
-- If mocks become reliable, recover from L2 to L1
-- If real runtime stabilizes, recover from L1 to L0
-- Any scope that entered L2 must be evaluated for recovery before final acceptance
+- If mock-assisted runtime becomes reliable again, recover from static-fallback to mock-assisted contract-preserving
+- If a trustworthy integration environment becomes available, optionally upgrade from mock-assisted contract-preserving to real-runtime verification
+- Any scope that entered static-fallback must be evaluated for recovery before final acceptance
 
 ---
 
@@ -499,14 +503,20 @@ Primary output:
 
 ### 11.4 Evaluator
 
-Evaluator must operate adversarially.
+Evaluator must operate adversarially. **Evaluator uses Playwright MCP as the primary active-testing runtime across mock-assisted, real-runtime, and static-fallback modes.**
 
 Evaluator:
 
 - never writes code
 - checks business gates before visual scoring
-- collects evidence from runtime behavior, screenshots, and DOM inspection
+- collects evidence from runtime behavior, screenshots, and DOM inspection via Playwright automation
 - produces clear accept/refine/pivot/degrade recommendations
+
+#### Playwright MCP Evidence by Mode
+
+- In **mock-assisted contract-preserving** mode, Playwright MCP verifies real browser behavior against HTTP mocks and WebSocket event-script mocks.
+- In **real-runtime verification** mode, Playwright MCP replays the same core scenarios against real backend services when available.
+- In **static-fallback** mode, Playwright MCP verifies UI semantics, interaction skeleton, navigation, and state presentation, but does not claim full backend fidelity.
 
 Primary output:
 
@@ -538,25 +548,44 @@ Required gates:
 - Target page or module starts successfully
 - Critical routes are reachable
 - Critical user flows complete
-- HTTP contract meaning is preserved, or explicit mock-assisted coverage exists
-- WebSocket semantic effect is preserved, or explicit event-script coverage exists
+- HTTP contract meaning is preserved through mock-assisted coverage or real-runtime verification
+- WebSocket semantic effect is preserved through event-script coverage or real-runtime verification
 - Loading, empty, error, and success states remain available where applicable
 - No blocking console errors
 - Responsive behavior and baseline accessibility are not materially broken
+- Playwright-verified core interactions work as expected:
+  - Route navigation between critical pages completes without failures
+  - Form submissions produce the expected semantic state changes
+  - WebSocket event triggers result in the correct UI updates
+  - No uncaught console errors are logged during normal operation
 
 ### 12.2 Layer Two: Design Jury
 
 Only evaluated after business gates pass.
 
-Dimensions:
+Dimensions and default weights:
 
-- **Design Quality**
-- **Originality**
-- **Craft**
+| Dimension | Weight | Threshold to Pass | Rationale |
+|---|---|---|---|
+| **Originality** | 40% | ≥ 3 / 5 | Explicitly penalizes over-reliance on UI library defaults and legacy token reuse |
+| **Design Quality** | 35% | ≥ 3 / 5 | Visual identity coherence; penalizes generic AI aesthetics |
+| **Craft** | 25% | ≥ 3 / 5 | Spacing consistency, typography hierarchy, color harmony |
+
+Overall Design Jury pass condition: weighted score ≥ 3.0 / 5 **and** no single dimension below threshold.
+
+Weight rationale: Originality and Design Quality carry higher weight because AI systems naturally produce technically acceptable Craft, but require deliberate pressure to escape generic or legacy visual patterns. Adjusting these weights upward forces the system to take aesthetic risk rather than converge on safe incremental output.
+
+Sprint-level thresholds may be tightened progressively. Early sprints (1–2) may accept a lower Originality floor to allow structural work to stabilize. Later sprints (3+) should enforce full thresholds.
 
 ### 12.3 Functionality Handling
 
-Functionality is not treated as a lightly weighted aesthetic score in v1. It is part of the hard business gate layer.
+**Architectural note:** This design intentionally diverges from the base harness model, which treats Functionality as one of four co-equal design scoring dimensions. In the base model, Functionality is scored and weighted alongside aesthetic criteria.
+
+For a business UI redesign context, this is architecturally incorrect. Functionality—meaning that critical user flows complete, routes are reachable, and state semantics are preserved—is not a matter of degree or aesthetic judgment. Either the business contract is preserved or it is not. Treating it as a weighted score would allow a sprint to pass with "mostly working" critical flows as long as visual scores compensated.
+
+In this design, Functionality is therefore promoted to the hard business gate layer (Layer One). It is binary: pass or fail. It is evaluated before design scoring begins. A sprint with a failing business gate cannot pass regardless of design quality.
+
+The Design Jury (Layer Two) operates only on the three remaining aesthetic dimensions: Originality, Design Quality, and Craft.
 
 ### 12.4 Decision Logic
 
@@ -689,12 +718,14 @@ const harness = new Harness({
     provider: "claude",
     model: "claude-sonnet"
   },
-  mode: "contract-preserving",
+  mode: "mock-assisted-contract-preserving",
   maxSprints: 6,
   outputDir: "./harness-output",
   degradation: {
-    allowMockAssisted: true,
     allowStaticFallback: true
+  },
+  verification: {
+    allowRealRuntimeUpgrade: true
   }
 });
 
@@ -743,8 +774,8 @@ harness-output/
 
 Final summary must explicitly report:
 
-- which scopes passed under real runtime
 - which scopes passed under mock-assisted runtime
+- which scopes were additionally re-verified under real runtime
 - which scopes only passed under static fallback
 - which scopes remain incomplete or risky
 
@@ -769,15 +800,16 @@ Final summary must explicitly report:
 
 ### Phase 3: Evaluator and Runtime Support
 
-- browser automation
+- Playwright MCP integration for automated end-to-end validation
 - HTTP mock support
 - WebSocket event-script mock support
+- optional real-runtime verification support
 - business gate verification
 - design jury scoring
 
 ### Phase 4: Degradation State Machine
 
-- L0/L1/L2 transitions
+- mock-assisted, real-runtime, and static-fallback transitions
 - degradation record generation
 - recovery logic
 - context reset and resume
@@ -804,9 +836,9 @@ Final summary must explicitly report:
 ### 19.2 Integration Tests
 
 - full redesign cycle on sample Vue app
-- L0 to L1 degradation
-- L1 to L2 degradation
-- L2 recovery attempt
+- mock-assisted to static-fallback degradation
+- mock-assisted to real-runtime upgrade when backend exists
+- static-fallback recovery attempt
 - checkpoint and resume
 
 ### 19.3 Evaluator Validation
@@ -824,9 +856,9 @@ This design is complete when the implementation can demonstrate all of the follo
 
 - Analyze a single Vue project and output a valid `business-contract.yaml`
 - Generate sprint contracts with explicit must-change areas
-- Complete at least one contract-preserving redesign sprint
-- Validate HTTP-dependent flows through real runtime or route-level mocks
-- Validate WebSocket-dependent flows through real runtime or event-script mocks
+- Complete at least one mock-assisted contract-preserving redesign sprint
+- Validate HTTP-dependent flows through route-level mocks and optionally re-verify them against real runtime
+- Validate WebSocket-dependent flows through event-script mocks and optionally re-verify them against real runtime
 - Trigger static fallback only through explicit degradation rules
 - Produce degradation records and recovery intent
 - Reject pseudo-redesign outcomes that preserve too much legacy visual structure
@@ -836,12 +868,34 @@ This design is complete when the implementation can demonstrate all of the follo
 
 ## 21. Open Questions
 
-The following questions should remain visible during implementation planning:
+The following questions have been resolved for v1. Answers are recorded here to prevent implementation drift.
 
-- How strict should legacy token reuse thresholds be for early sprints?
-- How much DOM or component-tree comparison should be used to detect pseudo-redesign?
-- Which WebSocket patterns are supported in v1 event-script mocks?
-- What is the minimum evidence required before recovering from L2 to L1?
+### Resolved
+
+**Q: How strict should legacy token reuse thresholds be for early sprints?**
+
+Early sprints (1–2): legacy token reuse ratio must be below 60% for any must-change area. If a sprint scope includes a page marked as must-change but more than 60% of its color, spacing, or typography tokens originate from the legacy token set, the sprint does not pass design review.
+
+Later sprints (3+): threshold tightens to 40%.
+
+These thresholds apply only to areas declared `mustChange` in the sprint contract. Areas not declared as must-change are not subject to token reuse measurement.
+
+**Q: What is the minimum evidence required before recovering from static-fallback to mock-assisted runtime?**
+
+Recovery from static-fallback to mock-assisted contract-preserving requires all of the following:
+
+1. The target module mounts successfully without errors in a controlled mock environment.
+2. At least one HTTP mock scenario completes without timeout or route failure.
+3. If the module originally triggered degradation due to WebSocket instability, at least one event-script mock scenario must replay successfully end-to-end.
+4. Playwright MCP confirms the critical user flow for the affected scope reaches completion (not just renders without errors).
+
+Recovery is not automatic. It must be explicitly proposed by the Orchestrator and recorded in the degradation record before being applied.
+
+### Remaining Open
+
+- How much DOM or component-tree comparison should be used to detect pseudo-redesign? (Deferred to Phase 3 implementation; static heuristics are acceptable in v1.)
+- Which WebSocket patterns are supported in v1 event-script mocks? (Scope to be confirmed against target project before Sprint 1.)
+- What minimum integration evidence is required before claiming real-runtime verification? (To be defined when real-runtime upgrade path is first exercised.)
 
 ---
 
