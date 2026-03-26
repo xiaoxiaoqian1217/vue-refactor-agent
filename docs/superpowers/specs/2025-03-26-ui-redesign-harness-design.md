@@ -575,7 +575,7 @@ Overall Design Jury pass condition: weighted score ≥ 3.0 / 5 **and** no single
 
 Weight rationale: Originality and Design Quality carry higher weight because AI systems naturally produce technically acceptable Craft, but require deliberate pressure to escape generic or legacy visual patterns. Adjusting these weights upward forces the system to take aesthetic risk rather than converge on safe incremental output.
 
-Sprint-level thresholds may be tightened progressively. Early sprints (1–2) may accept a lower Originality floor to allow structural work to stabilize. Later sprints (3+) should enforce full thresholds.
+Originality threshold is **non-negotiable from Sprint 1**. There is no relaxation period. Every sprint that touches a must-change scope must demonstrate material visual divergence from the legacy baseline. A sprint that passes business gates but only produces minor color or spacing adjustments will not pass design review, regardless of sprint sequence.
 
 ### 12.3 Functionality Handling
 
@@ -707,7 +707,9 @@ Resume should restore:
 
 ## 16. Public API
 
-The public API should reflect the narrower v1 scope.
+The public API should reflect the narrower v1 scope and provide both programmatic and command-line interfaces.
+
+### 16.1 Programmatic API
 
 ```typescript
 import { Harness } from "@anthropic/harness";
@@ -735,7 +737,41 @@ await harness.redesign({
 });
 ```
 
-### 16.1 Configuration Priorities
+### 16.2 Command-Line Interface
+
+```bash
+# Basic usage
+harness redesign <project-path> --brief "<design-brief>"
+
+# Full options
+harness redesign ./my-vue-app \
+  --brief "Rebuild dashboard with stronger editorial visual identity" \
+  --max-sprints 6 \
+  --output ./harness-output \
+  --mode mock-assisted-contract-preserving \
+  --allow-static-fallback \
+  --allow-real-runtime
+
+# Resume from checkpoint
+harness resume ./harness-output/sprints/3/state-handoff.json
+
+# Analyze only (no redesign)
+harness analyze ./my-vue-app --output ./analysis-only
+```
+
+CLI flags:
+
+| Flag | Description | Default |
+|---|---|---|
+| `--brief` | Design brief describing redesign intent | Required |
+| `--max-sprints` | Maximum number of sprints | 6 |
+| `--output` | Output directory for artifacts | `./harness-output` |
+| `--mode` | Runtime mode | `mock-assisted-contract-preserving` |
+| `--allow-static-fallback` | Enable static fallback degradation | `true` |
+| `--allow-real-runtime` | Enable real-runtime verification upgrade | `false` |
+| `--model` | Claude model to use | `claude-sonnet` |
+
+### 16.3 Configuration Priorities
 
 The public API should prioritize:
 
