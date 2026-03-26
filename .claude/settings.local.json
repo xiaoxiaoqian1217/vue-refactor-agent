@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(\"D:\\\\xxq\\\\work\\\\claude-code-sdk-agent\\\\docs\\\\superpowers\\\\specs\\\\2026-03-26-implementation-plan.md\":*)"
+    ]
+  }
+}
